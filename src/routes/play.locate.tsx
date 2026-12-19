@@ -9,9 +9,9 @@ import { RoundFeedback } from "@/components/game/RoundFeedback"
 import { SessionConfig } from "@/components/game/SessionConfig"
 import { Button } from "@/components/ui/button"
 import { randomCountries } from "@/lib/countries"
-import { useWorld } from "@/lib/geo"
 import { distanceToFeature, scoreForDistanceKm } from "@/lib/scoring"
 import { saveLocateBest } from "@/lib/storage"
+import { remainingMs } from "@/lib/timer"
 import { cn } from "@/lib/utils"
 
 export const Route = createFileRoute("/play/locate")({ component: LocatePage })
@@ -20,6 +20,7 @@ type Phase =
   | { kind: "setup" }
   | {
       kind: "playing"
+      world: WorldData
       queue: Array<Country>
       index: number
       score: number
@@ -30,6 +31,7 @@ type Phase =
     }
   | {
       kind: "feedback"
+      world: WorldData
       queue: Array<Country>
       index: number
       score: number
@@ -61,7 +63,6 @@ type RoundOutcome = RoundResult & {
 }
 
 function LocatePage() {
-  const { data: world } = useWorld()
   const [phase, setPhase] = useState<Phase>({ kind: "setup" })
 
   if (phase.kind === "setup") {
@@ -101,10 +102,11 @@ function LocatePage() {
               max: 120,
             },
           ]}
-          onStart={({ turns, perTurn }) => {
+          onStart={({ turns, perTurn }, world) => {
             const queue = randomCountries(turns)
             setPhase({
               kind: "playing",
+              world,
               queue,
               index: 0,
               score: 0,
@@ -132,7 +134,7 @@ function LocatePage() {
 
   return (
     <Shell>
-      <ActiveRound phase={phase} world={world} onComplete={setPhase} />
+      <ActiveRound phase={phase} onComplete={setPhase} />
     </Shell>
   )
 }
@@ -161,22 +163,29 @@ type ActivePhase = Extract<Phase, { kind: "playing" } | { kind: "feedback" }>
 
 function ActiveRound({
   phase,
-  world,
   onComplete,
 }: {
   phase: ActivePhase
-  world: WorldData | null
   onComplete: (p: Phase) => void
 }) {
-  const [tick, setTick] = useState(0)
+  const [, setTick] = useState(0)
+  const resolvedRef = useRef(false)
   const target = phase.queue[phase.index]
-  const turnStartedAt = phase.kind === "playing" ? phase.turnStartedAt : null
-  const perTurnMs = phase.kind === "playing" ? phase.perTurnMs : null
+  const remaining =
+    phase.kind === "playing"
+      ? remainingMs(phase.turnStartedAt, phase.perTurnMs, performance.now())
+      : 0
 
   const resolveRound = useCallback(
-    (lonLat: [number, number] | null) => {
-      if (phase.kind !== "playing" || !world) return
-      const feature = world.featuresById.get(target.id)
+    (pin: [number, number] | null) => {
+      if (phase.kind !== "playing" || resolvedRef.current) return
+      resolvedRef.current = true
+      const lonLat =
+        remainingMs(phase.turnStartedAt, phase.perTurnMs, performance.now()) ===
+        0
+          ? null
+          : pin
+      const feature = phase.world.featuresById.get(target.id)
       let km = Infinity
       let inside = false
       let nearest: [number, number] | null = null
@@ -200,6 +209,7 @@ function ActiveRound({
       const nextScore = phase.score + points
       onComplete({
         kind: "feedback",
+        world: phase.world,
         queue: phase.queue,
         index: phase.index,
         score: nextScore,
@@ -209,33 +219,20 @@ function ActiveRound({
         last: { ...result, click: lonLat, nearest },
       })
     },
-    [onComplete, phase, target, world]
+    [onComplete, phase, target]
   )
 
   // Timer tick for the progress bar + auto-advance on expire.
-  const expiredRef = useRef(false)
   useEffect(() => {
     if (phase.kind !== "playing") return
-    expiredRef.current = false
+    resolvedRef.current = false
     const id = setInterval(() => setTick((t) => t + 1), 100)
     return () => clearInterval(id)
   }, [phase.kind, phase.index])
 
   useEffect(() => {
-    if (
-      !world ||
-      phase.kind !== "playing" ||
-      turnStartedAt == null ||
-      perTurnMs == null
-    )
-      return
-    const elapsed = performance.now() - turnStartedAt
-    if (elapsed < perTurnMs) return
-    if (expiredRef.current) return
-    expiredRef.current = true
-    // Auto-advance on expire (missed)
-    resolveRound(null)
-  }, [tick, phase.kind, turnStartedAt, perTurnMs, resolveRound, world])
+    if (phase.kind === "playing" && remaining === 0) resolveRound(null)
+  }, [phase.kind, remaining, resolveRound])
 
   const advance = () => {
     if (phase.kind !== "feedback") return
@@ -260,6 +257,7 @@ function ActiveRound({
     }
     onComplete({
       kind: "playing",
+      world: phase.world,
       queue: phase.queue,
       index: nextIndex,
       score: phase.score,
@@ -268,13 +266,6 @@ function ActiveRound({
       turns: phase.turns,
       history: phase.history,
     })
-  }
-
-  let timerPct = 100
-  if (phase.kind === "playing") {
-    void tick
-    const elapsed = performance.now() - phase.turnStartedAt
-    timerPct = Math.max(0, 100 - (elapsed / phase.perTurnMs) * 100)
   }
 
   const marker =
@@ -289,7 +280,7 @@ function ActiveRound({
   return (
     <div className={classNames.routesPlayLocate196}>
       <GameHUD
-        timerPct={phase.kind === "playing" ? timerPct : 0}
+        timerPct={(remaining / phase.perTurnMs) * 100}
         stats={[
           { label: "Find", value: target.name, accent: true, wide: true },
           { label: "Round", value: `${phase.index + 1} / ${phase.turns}` },
@@ -298,15 +289,9 @@ function ActiveRound({
       />
       <div className={classNames.routesPlayLocate197}>
         <WorldMap
+          world={phase.world}
           crosshair
-          onLocateClick={
-            phase.kind === "playing"
-              ? (ll) => {
-                  expiredRef.current = true
-                  resolveRound(ll)
-                }
-              : undefined
-          }
+          onLocateClick={phase.kind === "playing" ? resolveRound : undefined}
           marker={marker}
           solvedIds={
             phase.kind === "feedback" && phase.last.inside

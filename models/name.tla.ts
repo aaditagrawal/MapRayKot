@@ -1,3 +1,5 @@
+import { remainingMs } from "../src/lib/timer"
+
 // Active in play.name.tsx. Two unique remaining countries. Event time can
 // cross the deadline without a tick, or between an input and React's effects.
 let now = 59400
@@ -20,6 +22,10 @@ function finish() {
 
 export function answer(kind: "solve" | "skip" | "wrong") {
   if (done || pendingRender || kind === "wrong") return
+  if (remainingMs(0, 60000, now) === 0) {
+    finish()
+    return
+  }
   if (now >= 60000) lateAnswer = true
   if (kind === "solve") solved++
   else skipped++
@@ -31,15 +37,11 @@ export function answer(kind: "solve" | "skip" | "wrong") {
   pendingRender = true
 }
 
-// Interval renders also run the end-of-session effect. The flash effect
-// only runs on a new phase; both effects see the same playing snapshot.
+// The reveal is now derived on render. Expiring it cannot write the phase.
 export function render() {
   if (done) return
-  if (now >= 60000 && saves === 0) finish()
-  if (pendingRender && flashUntil !== 0 && flashUntil <= now) {
-    flashUntil = 0
-    done = false
-  }
+  if (remainingMs(0, 60000, now) === 0 && saves === 0) finish()
+  if (flashUntil <= now) flashUntil = 0
   pendingRender = false
 }
 

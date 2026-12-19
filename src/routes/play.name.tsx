@@ -1,7 +1,8 @@
 import { classNames } from "@/ui.stylex"
 import { Link, createFileRoute } from "@tanstack/react-router"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { Country } from "@/lib/countries"
+import type { WorldData } from "@/lib/geo"
 import { WorldMap } from "@/components/map/WorldMap"
 import { CountryInset } from "@/components/map/CountryInset"
 import { GameHUD } from "@/components/game/GameHUD"
@@ -10,6 +11,7 @@ import { SessionConfig } from "@/components/game/SessionConfig"
 import { Button } from "@/components/ui/button"
 import { COUNTRIES, shuffle } from "@/lib/countries"
 import { saveNameBest } from "@/lib/storage"
+import { remainingMs } from "@/lib/timer"
 
 export const Route = createFileRoute("/play/name")({ component: NamePage })
 
@@ -21,6 +23,7 @@ type Phase =
   | { kind: "setup" }
   | {
       kind: "playing"
+      world: WorldData
       queue: Array<Country>
       cursor: number
       totalMs: number
@@ -62,9 +65,10 @@ function NamePage() {
               max: 120,
             },
           ]}
-          onStart={({ minutes }) => {
+          onStart={({ minutes }, world) => {
             setPhase({
               kind: "playing",
+              world,
               queue: shuffle(COUNTRIES),
               cursor: 0,
               totalMs: minutes * 60_000,
@@ -124,7 +128,7 @@ function Active({
   phase: Extract<Phase, { kind: "playing" }>
   setPhase: (p: Phase) => void
 }) {
-  const [tick, setTick] = useState(0)
+  const [, setTick] = useState(0)
   const endedRef = useRef(false)
 
   useEffect(() => {
@@ -132,46 +136,33 @@ function Active({
     return () => clearInterval(id)
   }, [])
 
-  const elapsedMs = tick >= 0 ? performance.now() - phase.startedAt : 0
-  const timerPct = Math.max(0, 100 - (elapsedMs / phase.totalMs) * 100)
-  const remainingSec = Math.max(
-    0,
-    Math.ceil((phase.totalMs - elapsedMs) / 1000)
+  const now = performance.now()
+  const remaining = remainingMs(phase.startedAt, phase.totalMs, now)
+  const timerPct = (remaining / phase.totalMs) * 100
+  const remainingSec = Math.ceil(remaining / 1000)
+  const flash = phase.flash && phase.flash.until > now ? phase.flash : null
+
+  const finish = useCallback(
+    (solved: Country[], skipped: Country[]) => {
+      if (endedRef.current) return
+      endedRef.current = true
+      saveNameBest({
+        score: solved.length * 4 - skipped.length,
+        correct: solved.length,
+        skipped: skipped.length,
+        totalSeconds: phase.totalMs / 1000,
+        at: Date.now(),
+      })
+      setPhase({ kind: "done", totalMs: phase.totalMs, solved, skipped })
+    },
+    [phase.totalMs, setPhase]
   )
 
-  // End of session
   useEffect(() => {
-    if (endedRef.current) return
-    if (elapsedMs < phase.totalMs) return
-    endedRef.current = true
-    saveNameBest({
-      score: phase.solved.length * 4 - phase.skipped.length,
-      correct: phase.solved.length,
-      skipped: phase.skipped.length,
-      totalSeconds: phase.totalMs / 1000,
-      at: Date.now(),
-    })
-    setPhase({
-      kind: "done",
-      totalMs: phase.totalMs,
-      solved: phase.solved,
-      skipped: phase.skipped,
-    })
-  }, [tick, elapsedMs, phase, setPhase])
+    if (remaining === 0) finish(phase.solved, phase.skipped)
+  }, [remaining, finish, phase.solved, phase.skipped])
 
   const target = phase.queue[phase.cursor]
-
-  // Clear transient flash after 500ms
-  useEffect(() => {
-    if (!phase.flash) return
-    const ms = phase.flash.until - performance.now()
-    if (ms <= 0) {
-      setPhase({ ...phase, flash: null })
-      return
-    }
-    const t = setTimeout(() => setPhase({ ...phase, flash: null }), ms)
-    return () => clearTimeout(t)
-  }, [phase, setPhase])
 
   const solvedIds = useMemo(
     () => new Set(phase.solved.map((c) => c.id)),
@@ -186,6 +177,11 @@ function Active({
   }, [phase.solved, phase.skipped])
 
   const advanceCursor = (outcome: RoundOutcome) => {
+    const answeredAt = performance.now()
+    if (remainingMs(phase.startedAt, phase.totalMs, answeredAt) === 0) {
+      finish(phase.solved, phase.skipped)
+      return
+    }
     const usedIds = new Set<string>([
       ...phase.solved.map((c) => c.id),
       ...phase.skipped.map((c) => c.id),
@@ -204,19 +200,7 @@ function Active({
       next++
     }
     if (next >= phase.queue.length) {
-      saveNameBest({
-        score: solved.length * 4 - skipped.length,
-        correct: solved.length,
-        skipped: skipped.length,
-        totalSeconds: phase.totalMs / 1000,
-        at: Date.now(),
-      })
-      setPhase({
-        kind: "done",
-        totalMs: phase.totalMs,
-        solved,
-        skipped,
-      })
+      finish(solved, skipped)
       return
     }
     setPhase({
@@ -227,7 +211,7 @@ function Active({
       flash:
         outcome.kind === "solved"
           ? null
-          : { country: outcome.country, until: performance.now() + 600 },
+          : { country: outcome.country, until: answeredAt + 600 },
     })
   }
 
@@ -259,9 +243,10 @@ function Active({
       <div className={classNames.routesPlayName222}>
         <div className={classNames.routesPlayLocate197}>
           <WorldMap
+            world={phase.world}
             targetId={target.id}
             solvedIds={solvedIds}
-            wrongId={phase.flash?.country.id ?? null}
+            wrongId={flash?.country.id ?? null}
             className={classNames.routesPlayLocate198}
           />
         </div>
@@ -273,6 +258,7 @@ function Active({
             </div>
             <div className={classNames.routesPlayName226}>
               <CountryInset
+                world={phase.world}
                 targetId={target.id}
                 className={classNames.routesPlayLocate198}
               />
@@ -300,11 +286,11 @@ function Active({
             <span className={classNames.routesPlayLocate195}>−1</span>
           </Button>
 
-          {phase.flash && (
+          {flash && (
             <div className={classNames.routesPlayName228}>
               <div className={classNames.routesPlayName229}>Skipped</div>
               <div className={classNames.routesPlayName230}>
-                {phase.flash.country.name}
+                {flash.country.name}
               </div>
             </div>
           )}

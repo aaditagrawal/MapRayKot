@@ -1,4 +1,5 @@
 import { scoreForDistanceKm } from "../src/lib/scoring"
+import { remainingMs } from "../src/lib/timer"
 
 // ActiveRound in play.locate.tsx, with the world loaded. Distance zero
 // stands for an inside hit. Ticks and pointer releases compete to resolve.
@@ -25,11 +26,11 @@ function resolve(km: number | null) {
 
 export function releasePin(km: 0 | 500 | 5001) {
   if (feedback || done) return
-  resolve(km)
+  resolve(remainingMs(0, 5000, now) === 0 ? null : km)
 }
 
 export function tick() {
-  if (feedback || done || now < 5000) return
+  if (feedback || done || remainingMs(0, 5000, now) > 0) return
   resolve(null)
 }
 

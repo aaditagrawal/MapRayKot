@@ -18,26 +18,20 @@ export function isMatch(query: string, country: Country): boolean {
   return country.matchSet.includes(q)
 }
 
-/** Rank countries for autocomplete. startsWith > includes > none. */
+/** Enter submits the first suggestion, so exact names and aliases win. */
 export function rankForSearch(
   query: string,
   countries: ReadonlyArray<Country>
 ): Array<Country> {
   const q = normalize(query)
   if (!q) return []
+  const exact: Array<Country> = []
   const starts: Array<Country> = []
   const contains: Array<Country> = []
   for (const c of countries) {
-    let bucket: 0 | 1 | 2 = 0
-    for (const m of c.matchSet) {
-      if (m.startsWith(q)) {
-        bucket = 1
-        break
-      }
-      if (m.includes(q)) bucket = 2
-    }
-    if (bucket === 1) starts.push(c)
-    else if (bucket === 2) contains.push(c)
+    if (c.matchSet.includes(q)) exact.push(c)
+    else if (c.matchSet.some((m) => m.startsWith(q))) starts.push(c)
+    else if (c.matchSet.some((m) => m.includes(q))) contains.push(c)
   }
-  return [...starts, ...contains].slice(0, 8)
+  return [...exact, ...starts, ...contains].slice(0, 8)
 }

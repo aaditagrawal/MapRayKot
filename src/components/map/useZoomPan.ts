@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from "react"
+import { withinTapSlop } from "./tap"
 
 type Transform = { k: number; tx: number; ty: number }
 
@@ -12,8 +13,6 @@ type UseZoomPanOpts = {
 }
 
 const IDENTITY: Transform = { k: 1, tx: 0, ty: 0 }
-/** Pixel movement (viewport coords) past which we count a gesture as a drag, not a tap. */
-const TAP_SLOP_PX = 6
 
 type Pointer = { x: number; y: number }
 type PinchState = {
@@ -188,12 +187,7 @@ export function useZoomPan(opts: UseZoomPanOpts) {
         const scaleY = vbH / r.height
         const dxClient = e.clientX - pan.current.startX
         const dyClient = e.clientY - pan.current.startY
-        if (
-          !moved.current &&
-          (Math.abs(dxClient) > TAP_SLOP_PX || Math.abs(dyClient) > TAP_SLOP_PX)
-        ) {
-          moved.current = true
-        }
+        if (!withinTapSlop(dxClient, dyClient)) moved.current = true
         setT(
           clampTransform({
             k: t.k,
@@ -207,21 +201,21 @@ export function useZoomPan(opts: UseZoomPanOpts) {
   )
 
   const endPointer = useCallback((e: React.PointerEvent<SVGSVGElement>) => {
-    pointers.current.delete(e.pointerId)
+    if (!pointers.current.delete(e.pointerId)) return null
     const remaining = pointers.current.size
-    const wasMoved = moved.current
     if (remaining === 0) {
+      const tapStart = moved.current ? null : pan.current
       pan.current = null
       pinch.current = null
       moved.current = false
-      return wasMoved
+      return tapStart
     }
     if (remaining === 1) {
       // Just exited pinch; user must lift the last finger before pan resumes.
       pinch.current = null
       pan.current = null
     }
-    return true
+    return null
   }, [])
 
   const reset = useCallback(() => setT(IDENTITY), [])

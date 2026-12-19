@@ -3,7 +3,7 @@ import { useMemo } from "react"
 import { geoBounds, geoEqualEarth, geoPath } from "d3-geo"
 import { CountryPath } from "./CountryPath"
 import type { MultiPoint } from "geojson"
-import { useWorld } from "@/lib/geo"
+import type { WorldData } from "@/lib/geo"
 import { cn } from "@/lib/utils"
 
 const VB_W = 360
@@ -18,6 +18,7 @@ const MIN_LAT_SPAN = 16
 const EXPAND_FACTOR = 1.0
 
 type Props = {
+  world: WorldData
   targetId: string
   className?: string
 }
@@ -48,11 +49,8 @@ function expandBounds(
   ]
 }
 
-export function CountryInset({ targetId, className }: Props) {
-  const { data: world, error } = useWorld()
-
+export function CountryInset({ world, targetId, className }: Props) {
   const paths = useMemo(() => {
-    if (!world) return []
     const target = world.featuresById.get(targetId)
     if (!target) return []
 
@@ -82,14 +80,6 @@ export function CountryInset({ targetId, className }: Props) {
       d: path(f) ?? "",
     }))
   }, [world, targetId])
-
-  if (error) {
-    return (
-      <div className={cn(classNames.componentsMapCountryInset50, className)}>
-        Map unavailable
-      </div>
-    )
-  }
 
   return (
     <svg

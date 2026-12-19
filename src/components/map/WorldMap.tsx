@@ -3,15 +3,17 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { CountryPath } from "./CountryPath"
 import { Graticule } from "./Graticule"
 import { ResultMarker } from "./ResultMarker"
+import { isMapTap } from "./tap"
 import { useZoomPan } from "./useZoomPan"
 import { Button } from "@/components/ui/button"
-import { makeProjection, pathGenerator, useWorld } from "@/lib/geo"
+import { makeProjection, pathGenerator, type WorldData } from "@/lib/geo"
 import { cn } from "@/lib/utils"
 
 const VB_W = 960
 const VB_H = 520
 
 type Props = {
+  world: WorldData
   /** Mode A: called with the clicked [lon, lat]. */
   onLocateClick?: (lonLat: [number, number]) => void
   /** Mode B: country id to highlight in `target` variant. */
@@ -33,43 +35,7 @@ type Props = {
   crosshair?: boolean
 }
 
-export function WorldMap(props: Props) {
-  const { data: world, error, loading, retry } = useWorld()
-
-  if (error) {
-    return (
-      <div
-        className={cn(classNames.componentsMapWorldMap54, props.className)}
-        role="alert"
-      >
-        <p className={classNames.componentsMapWorldMap55}>
-          Couldn't load the world map.
-        </p>
-        <p className={classNames.componentsMapWorldMap56}>{error.message}</p>
-        <Button size="sm" onClick={retry}>
-          Try again
-        </Button>
-      </div>
-    )
-  }
-
-  if (loading || !world) {
-    return (
-      <div
-        className={cn(classNames.componentsMapWorldMap57, props.className)}
-        aria-busy="true"
-      >
-        <span className={classNames.componentsGameCountryAutocomplete5}>
-          Loading map…
-        </span>
-      </div>
-    )
-  }
-
-  return <WorldMapInner {...props} world={world} />
-}
-
-function WorldMapInner({
+export function WorldMap({
   onLocateClick,
   targetId,
   solvedIds,
@@ -79,9 +45,8 @@ function WorldMapInner({
   className,
   crosshair,
   world,
-}: Props & { world: NonNullable<ReturnType<typeof useWorld>["data"]> }) {
+}: Props) {
   const [hoverId, setHoverId] = useState<string | null>(null)
-  const downRef = useRef<{ x: number; y: number } | null>(null)
 
   const projection = useMemo(
     () =>
@@ -137,20 +102,11 @@ function WorldMapInner({
     return () => el.removeEventListener("wheel", wheelHandler)
   }, [wheelHandler])
 
-  const onSvgPointerDown: React.PointerEventHandler<SVGSVGElement> = (e) => {
-    downRef.current = { x: e.clientX, y: e.clientY }
-    svgHandlers.onPointerDown(e)
-  }
   const onSvgPointerUp: React.PointerEventHandler<SVGSVGElement> = (e) => {
-    const wasDragged = svgHandlers.onPointerUp(e)
-    const down = downRef.current
-    downRef.current = null
-    if (wasDragged) return
+    const start = svgHandlers.onPointerUp(e)
     if (!onLocateClick) return
-    if (!down) return
-    // Touch taps shouldn't fire if the touch ended outside the svg.
-    const svg = e.currentTarget
-    const r = svg.getBoundingClientRect()
+    const r = e.currentTarget.getBoundingClientRect()
+    if (!isMapTap(start, e, r)) return
     const vx = ((e.clientX - r.left) / r.width) * VB_W
     const vy = ((e.clientY - r.top) / r.height) * VB_H
     const gx = (vx - transform.tx) / transform.k
@@ -185,7 +141,6 @@ function WorldMapInner({
             : classNames.componentsMapWorldMap60
         )}
         {...svgHandlers}
-        onPointerDown={onSvgPointerDown}
         onPointerUp={onSvgPointerUp}
       >
         <rect

@@ -2,6 +2,7 @@ import { classNames } from "@/ui.stylex"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { useWorld, type WorldData } from "@/lib/geo"
 import { cn } from "@/lib/utils"
 
 type Choice = { label: string; value: number }
@@ -19,7 +20,7 @@ type Props = {
     max: number
   }>
   ctaLabel: string
-  onStart: (values: Record<string, number>) => void
+  onStart: (values: Record<string, number>, world: WorldData) => void
 }
 
 /** Splits "Locate mode" → ["Locate", "mode"] so the first word can render as italic primary. */
@@ -36,6 +37,7 @@ export function SessionConfig({
   ctaLabel,
   onStart,
 }: Props) {
+  const { data: world, loading, error, retry } = useWorld()
   const [values, setValues] = useState<Record<string, number>>(() => {
     const seed: Record<string, number> = {}
     for (const g of groups) seed[g.key] = g.defaultValue
@@ -150,19 +152,36 @@ export function SessionConfig({
       </div>
 
       <div className={classNames.componentsGameSessionConfig46}>
-        <Button
-          size="lg"
-          className={classNames.componentsGameSessionConfig47}
-          onClick={() => onStart(values)}
-        >
-          <span>{ctaLabel}</span>
-          <span
-            aria-hidden
-            className={classNames.componentsGameSessionConfig48}
+        {error ? (
+          <div className={classNames.componentsMapWorldMap54} role="alert">
+            <p className={classNames.componentsMapWorldMap55}>
+              Couldn't load the world map.
+            </p>
+            <p className={classNames.componentsMapWorldMap56}>
+              {error.message}
+            </p>
+            <Button size="sm" onClick={retry}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <Button
+            size="lg"
+            className={classNames.componentsGameSessionConfig47}
+            disabled={!world}
+            aria-busy={loading}
+            aria-label={loading ? `${ctaLabel}: loading map` : undefined}
+            onClick={() => world && onStart(values, world)}
           >
-            →
-          </span>
-        </Button>
+            <span>{loading ? "Loading map…" : ctaLabel}</span>
+            <span
+              aria-hidden
+              className={classNames.componentsGameSessionConfig48}
+            >
+              →
+            </span>
+          </Button>
+        )}
       </div>
     </div>
   )
